@@ -1,0 +1,77 @@
+name: Publish Zayn
+on:
+  push:
+    paths:
+      - 'zayn-2d-v4.zip'
+      - '.github/workflows/publish-game.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Open the game archive
+        id: game
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -q zayn-2d-v4.zip -d "$RUNNER_TEMP/zayn"
+          project=$(find "$RUNNER_TEMP/zayn" -name project.godot -not -path '*/__MACOSX/*' -print -quit)
+          if [[ -z "$project" ]]; then
+            echo "::error::The ZIP does not contain project.godot."
+            exit 1
+          fi
+          echo "dir=$(dirname "$project")" >> "$GITHUB_OUTPUT"
+
+      - name: Install Godot and export templates
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: '4.7.0'
+          use-dotnet: false
+          include-templates: true
+
+      - name: Build the browser version
+        working-directory: ${{ steps.game.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # These changes affect the temporary web build, not your original ZIP.
+          cat >> project.godot <<'EOF'
+
+          [rendering]
+          renderer/rendering_method="gl_compatibility"
+          renderer/rendering_method.mobile="gl_compatibility"
+          EOF
+          cat > export_presets.cfg <<'EOF'
+          [preset.0]
+          name="Web"
+          platform="Web"
+          runnable=true
+          export_filter="all_resources"
+          include_filter="*.json,*.csv,*.txt"
+          exclude_filter=""
+          [preset.0.options]
+          variant/thread_support=false
+          EOF
+          mkdir -p "$RUNNER_TEMP/site"
+          godot --headless --import
+          godot --headless --export-release Web "$RUNNER_TEMP/site/index.html"
+          test -s "$RUNNER_TEMP/site/index.html"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+      - name: Publish website
+        id: publish
+        uses: actions/deploy-pages@v4
